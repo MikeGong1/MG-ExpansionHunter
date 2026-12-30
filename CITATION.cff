@@ -1,5 +1,10 @@
 cff-version: 1.2.0
-message: "Please cite this software and the original papers listed in the README."
+message: |
+  Please cite this software revision and the original research.
+  Dolzhenko et al. Detection of long repeat expansions from PCR-free whole-genome sequence data. Genome Research, 2017.
+  https://doi.org/10.1101/gr.225672.117
+  Dolzhenko et al. ExpansionHunter, a sequence-graph based tool to analyze variation in short tandem repeat regions. Bioinformatics, 2019.
+  https://doi.org/10.1093/bioinformatics/btz431
 type: software
 title: "MGExpansionHunter"
 authors:
