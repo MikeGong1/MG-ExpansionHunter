@@ -1,4 +1,4 @@
-# MGExpansionHunter
+# MG-ExpansionHunter
 
 Reuse streaming records and limit CRAM decoding in the serial reader
 
