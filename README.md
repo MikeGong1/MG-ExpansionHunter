@@ -1,112 +1,52 @@
-# NuExpansionHunter v1.1.0
+# MGExpansionHunter
 
-There are a number of regions in the human genome consisting of repetitions of
-short unit sequence (commonly a trimer). Such repeat regions can expand to a
-size much larger than the read length and thereby cause a disease.
-[Fragile X Syndrome](https://en.wikipedia.org/wiki/Fragile_X_syndrome),
-[ALS](https://en.wikipedia.org/wiki/Amyotrophic_lateral_sclerosis), and
-[Huntington's Disease](https://en.wikipedia.org/wiki/Huntington%27s_disease)
-are well known examples.
+Streaming repeat genotyping from BAM and CRAM, based on NuExpansionHunter 1.1.0. Reuses read records and decodes fewer CRAM fields.
 
-NuExpansionHunter aims to estimate sizes of such repeats by performing a targeted
-search through a BAM/CRAM file for reads that span, flank, and are fully
-contained in each repeat.
+The comparison below separates the additional gain over NuExpansionHunter from the gain over Illumina ExpansionHunter. Neither comparison measures whole genomes.
 
-NuExpansionHunter is a reimplementation version of Illumina ExpansionHunter v5.0.0. For every
-input on which v5.0.0 has defined behaviour, it writes the same VCF and JSON bytes
-and a realigned BAM with the same header and the same multiset of decoded records
-(record order and compression differ), with the exceptions listed in
-[Performance and identity](docs/07_Performance.md). See also the
-[verification documentation](ehunter/verification/README.md).
+This repository builds on [BioCode-Commons/NuExpansionHunter](https://github.com/BioCode-Commons/NuExpansionHunter). See the [baseline documentation](https://github.com/MikeGong1/MGExpansionHunter/blob/19a02eecb425f1aabd03163bbf28361e1fe6a9fc/README.md) and the [MG source revision](https://github.com/MikeGong1/MGExpansionHunter/tree/caa9f87464d47b0881f2b6478057e7301140f74c) for the two code snapshots.
 
-NuExpansionHunter focuses on **streaming mode** for large catalogs. Version 1.1.0
-reuses validated extension traces across loci, bounds dense alignment to endpoints
-that can still reach the optimum, and selects canonical alignments directly when
-all optimal seed extensions share a path. The default build uses dense alignment
-for extensions that need dynamic programming.
+## What changed
 
-| Obligation | Optimized function and reference | Contract | Probe / tool | Bound | Status |
-| --- | --- | --- | --- | --- | --- |
-| K-37 Extension traces | `alignPreparedExtension` vs. `EXTENSION_CACHE=OFF;BUDGET_SEARCH=ON` | Same optimum and ordered raw CIGARs after certified byte checks | `extension_cache_cases`, differential executable | 4,096 × 4 slots, 16 CIGARs, 256 operations | Case-tested |
-| K-38 Linear bounds | `linearTargetPrefixLength` and dense row stop vs. full-target fill with `ROW_STOP=OFF` | Keep every optimal endpoint and traceback | `pinned_align_cases` and `dense_dp_cases`, differential executables | Default scores, certified linear target, 16-bit score guard | Case-tested |
-| K-39 Canonical product | `alignForCanonicalSelection` vs. exhaustive product and fold with `FAST_PATHS=OFF;FOLD_SKIP=OFF` | Same canonical alignment for certified common paths and seams | `CanonicalProductSelection` and `SHADOW=ON`, GoogleTest and differential executable | Positive seed, common paths, finite paired-tie cases | Case-tested |
+- [ehunter/sample/StreamingPairSource.cpp](ehunter/sample/StreamingPairSource.cpp) — Consumes a streaming record directly while looking for primary pairs. The record view expires at the next read, so only the data needed for a pending mate survive.
+- [ehunter/sample/HtsFileStreamer.cpp](ehunter/sample/HtsFileStreamer.cpp) — Asks the CRAM reader for the fields needed for pairing, sequence and quality processing. Primary-alignment filtering still precedes the stop at unplaced reads.
 
-See the [obligation register](ehunter/verification/OBLIGATIONS.md) for the contracts and bounds.
+## Performance and memory
 
-In matched whole-genome streaming runs against ExpansionHunter v5.0.0,
-v1.1.0 delivered mean speedups of **10.09–18.79×** and mean peak RSS
-reductions of **86.9–90.9%** by thread count. [Benchmark results](BENCHMARK.md)
+Four 5 Mb CRAM windows, each with 257 catalog entries and retrieved mates. On Xeon Platinum 8358, each of three builds ran twice per window in reverse order, using one thread and no BAMlet output. Times sum the four per-window medians. RSS is the largest per-window median. The candidate includes a tuned HTSlib 1.25 build. The older Illumina comparison includes work already present in NuExpansionHunter.
+
+These measurements come from development builds. Unless specified otherwise, elapsed time and peak RSS are medians across runs. A fresh build can differ with the compiler, linked libraries and input. Times are wall-clock seconds. Speedup is baseline time divided by MG time. Peak RSS is in MiB. Negative RSS changes indicate savings.
+
+| Workload | Baseline (s) | MG (s) | Speedup | Baseline RSS | MG RSS | RSS change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NuExpansionHunter 1.1.0 | 53.0807 | 22.1839 | 2.39× | 633.07 | 633.06 | -0.002% |
+| Illumina ExpansionHunter 5.0.0 | 116.044 | 22.1839 | 5.23× | 573.20 | 633.06 | +10.4% |
+
+## Result agreement and limits
+
+All 24 runs matched the reference VCF and JSON byte for byte, including headers, row order and repeat counts. These checks exclude BAMlets and seeking mode. Memory stayed level against NuExpansionHunter and increased against Illumina. The upstream whole-genome results in BENCHMARK.md describe NuExpansionHunter only.
 
 ## Quick start
 
-On Ubuntu, install the build packages
-(`apt install build-essential git cmake zlib1g-dev libbz2-dev liblzma-dev libcurl4-openssl-dev`,
-plus `libdeflate-dev libisal-dev libjemalloc-dev` for speed), then:
+Run these commands in an environment with the [upstream prerequisites](https://github.com/MikeGong1/MGExpansionHunter/blob/19a02eecb425f1aabd03163bbf28361e1fe6a9fc/README.md). Replace example paths with your own.
 
 ```bash
-git clone https://github.com/BioCode-Commons/NuExpansionHunter.git && cd NuExpansionHunter
-mkdir build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Release && make -j"$(nproc)" && cd ..
-example/run.sh  # compares a run on the example data with ExpansionHunter v5.0.0's output
-build/install/bin/ExpansionHunter --reads sample.bam --reference genome.fa --variant-catalog catalog.json \
-  --output-prefix sample --analysis-mode streaming --threads "$(nproc)"
+git clone --branch mg-optimized https://github.com/MikeGong1/MGExpansionHunter.git
+cd MGExpansionHunter
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+build/install/bin/ExpansionHunter --reads input.cram --reference reference.fa --variant-catalog catalog.json --output-prefix calls --analysis-mode streaming --threads 1 --disable-bamlet-output
 ```
 
-For many samples, prepare the catalog cache once per catalog and program build,
-then pass it on every run:
-
-```bash
-EH=build/install/bin/ExpansionHunter
-"$EH" --reads sample1.bam --reference genome.fa --variant-catalog catalog.json \
-  --output-prefix prepare --analysis-mode streaming --prepare-catalog-cache --catalog-cache catalog.cache
-for bam in sample*.bam; do
-  "$EH" --reads "$bam" --reference genome.fa --variant-catalog catalog.json --output-prefix "${bam%.bam}" \
-    --analysis-mode streaming --threads "$(nproc)" --catalog-cache catalog.cache
-done
-```
-
-The optimization work focuses on streaming mode (`--analysis-mode streaming`):
-the parallel read input, worker pool, BAM output pipeline, compact catalog and
-parallel genotyping exist only there. Seeking mode stays the default, as in
-ExpansionHunter v5.0.0, and keeps v5.0.0's per-locus loop; it gains the faster
-alignment and genotyping code, catalog loading and output writing.
-See [Installation](docs/02_Installation.md), [Usage](docs/03_Usage.md) and
-[Running efficiently](docs/03_Usage.md#running-efficiently) for details.
+[Build and usage notes](MG.md) · [Source changes](https://github.com/MikeGong1/MGExpansionHunter/compare/19a02eecb425f1aabd03163bbf28361e1fe6a9fc...caa9f87464d47b0881f2b6478057e7301140f74c)
 
 ## License
 
-NuExpansionHunter is provided under the terms and conditions of the
-[Apache License Version 2.0](LICENSE.txt). See [NOTICE.txt](NOTICE.txt) for
-attribution and [COPYRIGHT.txt](COPYRIGHT.txt) for third-party licenses.
-NuExpansionHunter is not affiliated with or endorsed by Illumina.
-
-## Documentation
-
-Installation instructions, usage guide, and description of file formats are
-contained in the docs folder:
-
-* [Introduction](docs/01_Introduction.md)
-* [Installation](docs/02_Installation.md)
-* [Usage](docs/03_Usage.md)
-* [Input variant catalogs](docs/04_VariantCatalogFiles.md)
-* [Output JSON files](docs/05_OutputJsonFiles.md)
-* [Output VCF files](docs/06_OutputVcfFiles.md)
-* [Performance and identity](docs/07_Performance.md)
-* [Benchmark Results](BENCHMARK.md)
-
-## Companion tools and resources
-
-* [Bundled tools](tools/README.md)
-* [Variant catalogs](variant_catalog/)
-* [Example inputs and outputs](example/)
+See the [upstream license](LICENSE.txt). MITNC applies only to separately licensable original MG contributions, including the new documentation and benchmark commentary. Upstream materials, third-party components, and rights already granted remain governed by their existing terms. Retain the Apache 2.0 [notice](NOTICE.txt) and [third-party attributions](COPYRIGHT.txt). See [MIT + NO CLAUDE (MITNC-1.0)](LICENSE-MG.txt) for the exclusion and its scope.
 
 ## Citation
 
-The method is described in the following papers:
+Please cite the original method and identify the software revision used in your analysis. For this MG source snapshot, cite [MikeGong1, MGExpansionHunter (2026), caa9f87464d4](https://github.com/MikeGong1/MGExpansionHunter/tree/caa9f87464d47b0881f2b6478057e7301140f74c). [CITATION.cff](CITATION.cff) contains the software citation.
 
-- Egor Dolzhenko, Joke van Vugt, Richard Shaw, Mitch Bekritsky, and others,
-  [Detection of long repeat expansions from PCR-free whole-genome sequence data](http://genome.cshlp.org/content/27/11/1895),
-  Genome Research 2017
-
-- Egor Dolzhenko, Viraj Deshpande, Felix Schlesinger, Peter Krusche, Roman Petrovski, and others,
-[ExpansionHunter: A sequence-graph based tool to analyze variation in short tandem repeat regions](https://academic.oup.com/bioinformatics/article/doi/10.1093/bioinformatics/btz431/5499079),
-Bioinformatics 2019
+- [Dolzhenko et al. Detection of long repeat expansions from PCR-free whole-genome sequence data. Genome Research, 2017](https://doi.org/10.1101/gr.225672.117)
+- [Dolzhenko et al. ExpansionHunter, a sequence-graph based tool to analyze variation in short tandem repeat regions. Bioinformatics, 2019](https://doi.org/10.1093/bioinformatics/btz431)

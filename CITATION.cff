@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "Please cite this software and the original papers listed in the README."
+type: software
+title: "MGExpansionHunter"
+authors:
+  - name: "MikeGong1"
+repository-code: "https://github.com/MikeGong1/MGExpansionHunter"
+commit: "caa9f87464d47b0881f2b6478057e7301140f74c"
+url: "https://github.com/MikeGong1/MGExpansionHunter/tree/caa9f87464d47b0881f2b6478057e7301140f74c"
