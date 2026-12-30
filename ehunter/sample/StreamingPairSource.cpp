@@ -17,6 +17,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
+// Local change: use the existing streaming view for the serial pair source.
 #include "sample/StreamingPairSource.hh"
 
 #include <algorithm>
@@ -151,8 +152,16 @@ boost::optional<StreamingInputPair> StreamingPairSource::next()
     if (finished_)
         return boost::none;
 
-    while (input_.trySeekingToNextPrimaryAlignment() && input_.isStreamingAlignedReads())
+    htshelpers::HtsFileStreamer::StreamingRecord record;
+    while (input_.nextStreamingRecord(record))
     {
+        // Primary selection precedes the unplaced-record stop, just as in the
+        // original serial reader. No pointer survives the next stream call.
+        if (record.flag & (BAM_FSECONDARY | BAM_FSUPPLEMENTARY))
+            continue;
+        if (record.tid == -1)
+            break;
+
         // Poll before filtering or retaining another pending mate. The
         // counter belongs to the source, not to an individual next() call.
         if (--recordsUntilCancellationCheck_ == 0)
@@ -163,24 +172,23 @@ boost::optional<StreamingInputPair> StreamingPairSource::next()
         }
         // Evaluation order is part of admission compatibility: read-mask hit
         // short-circuits the mate mask, and both precede paired-flag filtering.
-        if (!(mask_.query(input_.currentReadContigId(), input_.currentReadPosition())
-                || mask_.query(input_.currentMateContigId(), input_.currentMatePosition()))
-            || !input_.currentIsPaired())
+        if (!(mask_.query(record.tid, record.pos) || mask_.query(record.mtid, record.mpos))
+            || !(record.flag & BAM_FPAIRED))
             continue;
 
-        const bam1_t* raw = input_.currentAlignment();
-        const char* name = bam_get_qname(raw);
+        const char* name = record.name;
         // An irrelevant completed pair must still reject an empty admitted
         // QNAME/query. Delegate exception text and validation order to Read.
-        if (!*name || raw->core.l_qseq <= 0)
-            (void)htshelpers::decodeReadParts(name, raw->core.flag, raw->core.l_qseq, nullptr, nullptr);
+        if (!*name || record.length <= 0)
+            (void)htshelpers::decodeReadParts(name, record.flag, record.length, nullptr, nullptr);
 
         const auto found = pending_->reads.find(absl::string_view(name));
         if (found == pending_->reads.end())
         {
-            const auto length = static_cast<std::size_t>(raw->core.l_qseq);
+            const auto length = static_cast<std::size_t>(record.length);
             const auto available = pendingRawBudget_ - pendingRawBytes_;
-            PackedRead first(*raw, (length + 1) / 2 + length > available);
+            PackedRead first(name, record.flag, record.length, record.sequence, record.quality,
+                (length + 1) / 2 + length > available);
             // String capacity can exceed the requested byte length. Account its
             // actual retained capacity before admitting a raw pending payload.
             if (first.rawPayloadBytes() > available)
@@ -194,12 +202,9 @@ boost::optional<StreamingInputPair> StreamingPairSource::next()
             continue;
         }
 
-        const int64_t position = input_.currentReadPosition();
-        const int64_t matePosition = input_.currentMatePosition();
         auto bundles = finder_.queryStreaming(
-            input_.currentReadContigId(), position, position + raw->core.l_qseq,
-            input_.currentMateContigId(), matePosition,
-            matePosition + static_cast<int64_t>(found->length()));
+            record.tid, record.pos, record.pos + record.length, record.mtid, record.mpos,
+            record.mpos + static_cast<int64_t>(found->length()));
         if (bundles.empty())
         {
             // Consume both encounters, even when neither routes to a locus.
@@ -210,7 +215,7 @@ boost::optional<StreamingInputPair> StreamingPairSource::next()
             continue;
         }
 
-        PackedRead arriving(*raw);
+        PackedRead arriving(name, record.flag, record.length, record.sequence, record.quality, false);
         const auto rawCharge = found->rawPayloadBytes();
         const bool cold = found->isDecoded();
         auto earlier = pending_->reads.extract(found);

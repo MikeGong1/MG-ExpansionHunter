@@ -24,6 +24,7 @@
 // Modifications are licensed under the Apache License, Version 2.0.
 //
 
+// Local change: project CRAM input to the mandatory fields for streaming.
 #include "sample/HtsFileStreamer.hh"
 
 #include "core/HtsHelpers.hh"
@@ -55,6 +56,16 @@ void HtsFileStreamer::openHtsFile(const unsigned decompressionThreads)
     if (hts_set_fai_filename(htsFilePtr_, htsReferencePath_.c_str()) != 0)
     {
         throw std::runtime_error("Failed to set index of: " + htsReferencePath_);
+    }
+
+    // Streaming pairs use bases, qualities, names, flags and both coordinates.
+    // Retain all core SAM fields but do not decode or reconstruct auxiliary tags.
+    if (htsFilePtr_->format.format == cram)
+    {
+        const int fields = SAM_QNAME | SAM_FLAG | SAM_RNAME | SAM_POS | SAM_MAPQ | SAM_CIGAR
+            | SAM_RNEXT | SAM_PNEXT | SAM_TLEN | SAM_SEQ | SAM_QUAL;
+        if (hts_set_opt(htsFilePtr_, CRAM_OPT_REQUIRED_FIELDS, fields) < 0)
+            throw std::runtime_error("Failed to select CRAM fields: " + htsFilePath_);
     }
 
     /// Create thread pool for bgzf block decompression. The behavior of htslib seems to be to use this pool instead of
